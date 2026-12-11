@@ -19,6 +19,8 @@ import qrcode
 import requests
 from dotenv import load_dotenv
 from flask import Flask, abort, g, jsonify, make_response, redirect, render_template, request, session
+
+from pasarela_torneos import SQL_TABLAS as PASARELA_SQL_TABLAS, AlmacenPostgres, crear_blueprint
 from PIL import Image, ImageDraw, ImageFont
 
 load_dotenv()
@@ -235,6 +237,9 @@ def init_db():
             ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_note TEXT DEFAULT '';
             ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_confirmed_at TIMESTAMPTZ
         """)
+
+        # ── Pasarela Torneos (nonces y checkouts de Scouting/Copa) ───────────
+        cur.execute(PASARELA_SQL_TABLAS)
 
         # ── Seed 10 colors × 100 = 1,000 códigos (00–99 por color) ───────────
         cur.execute("SELECT COUNT(*) FROM balotas")
@@ -1313,6 +1318,25 @@ def admin_stats():
     stats["buyers"]         = db_scalar("SELECT COUNT(*) FROM buyers") or 0
     return jsonify(stats)
 
+
+def _sql_pasarela(sql, params=None):
+    conn = get_db()
+    with _cur(conn) as cur:
+        cur.execute(sql, params)
+        filas = [dict(f) for f in cur.fetchall()] if cur.description else []
+    conn.commit()
+    return filas
+
+
+app.register_blueprint(
+    crear_blueprint(
+        almacen=AlmacenPostgres(_sql_pasarela),
+        firma_integridad=wompi_integrity_hash,
+        base_wompi=WOMPI_BASE,
+        llave_publica=WOMPI_PUBLIC_KEY,
+        llave_privada=WOMPI_PRIVATE_KEY,
+    )
+)
 
 try:
     with app.app_context():
